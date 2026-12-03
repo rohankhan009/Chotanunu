@@ -36,7 +36,7 @@ from telegram.ext import (
 # ──────────────────────────────────────────────
 # CONFIG — edit these
 # ──────────────────────────────────────────────
-BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9025860098:AAHIfqltHQ8ND-70RXx1PDTs0Ggdem4q_Tk")
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x}
 
 # Concurrency & timing
@@ -225,11 +225,14 @@ class AsyncClient:
             kw["headers"] = extra_headers
         return kw
 
-    async def get(self, url: str, **kwargs) -> aiohttp.ClientResponse:
-        return await self._session.get(url, **self._req_kwargs(kwargs.pop("headers", None)), **kwargs)
+    def get(self, url: str, **kwargs) -> aiohttp.ClientResponse:
+        # aiohttp's session.get() returns a _RequestContextManager which
+        # supports `async with` directly. NOT async def — that returns a
+        # coroutine, which breaks `async with client.get(...)`.
+        return self._session.get(url, **self._req_kwargs(kwargs.pop("headers", None)), **kwargs)
 
-    async def post(self, url: str, **kwargs) -> aiohttp.ClientResponse:
-        return await self._session.post(url, **self._req_kwargs(kwargs.pop("headers", None)), **kwargs)
+    def post(self, url: str, **kwargs) -> aiohttp.ClientResponse:
+        return self._session.post(url, **self._req_kwargs(kwargs.pop("headers", None)), **kwargs)
 
 
 # ──────────────────────────────────────────────
