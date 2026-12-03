@@ -1,0 +1,18 @@
+# Railway configuration
+# This tells Railway to run as a background worker (not a web service)
+
+[deploy]
+# Use Dockerfile
+dockerfilePath = "Dockerfile"
+
+# Restart policy
+restartPolicyType = "on-failure"
+restartPolicyMaxRetries = 10
+
+# Healthcheck not needed for worker, but Railway expects something
+# We'll use a simple TCP check on a dummy port (bot doesn't listen)
+[healthcheck]
+path = "/"
+port = 8080
+timeout = 30
+interval = 60
