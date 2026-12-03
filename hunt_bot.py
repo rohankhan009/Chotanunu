@@ -221,8 +221,13 @@ class AsyncClient:
         kw = {}
         if self.proxy_url:
             kw["proxy"] = self.proxy_url
+        # Merge: start from session headers (keeps User-Agent), then overlay
+        # per-request headers. aiohttp per-request headers= REPLACE session
+        # headers, so without this merge every request loses UA -> Tata 406.
+        headers = dict(self._session.headers)
         if extra_headers:
-            kw["headers"] = extra_headers
+            headers.update(extra_headers)
+        kw["headers"] = headers
         return kw
 
     def get(self, url: str, **kwargs) -> aiohttp.ClientResponse:

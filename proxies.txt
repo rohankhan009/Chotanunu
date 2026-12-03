@@ -1,13 +1,17 @@
 # Proxy list for hunt_bot.py
 # One proxy per line.
-# Format with auth:   host:port:username:password
-# Format without:     host:port
+# Format: host:port:username:password
 # Lines starting with # are ignored.
 
-# Webshare residential rotating proxy
-p.webshare.io:80:yuljjourresidential-in-rotate:qmrnuu95q0up
-
-# Add more proxies below (one per line)
-# Example:
-# 192.168.1.100:8080:user:pass
-# 10.0.0.5:3128
+13.143.109.223:5479:yuljjour:qmrnuu95q0up
+13.143.123.219:7006:yuljjour:qmrnuu95q0up
+13.143.127.207:7504:yuljjour:qmrnuu95q0up
+13.143.108.124:5124:yuljjour:qmrnuu95q0up
+31.77.231.41:7593:yuljjour:qmrnuu95q0up
+31.77.233.162:7969:yuljjour:qmrnuu95q0up
+2.26.152.222:6244:yuljjour:qmrnuu95q0up
+13.143.125.81:7123:yuljjour:qmrnuu95q0up
+13.143.127.183:7480:yuljjour:qmrnuu95q0up
+13.143.127.34:7331:yuljjour:qmrnuu95q0up
+31.77.233.151:7958:yuljjour:qmrnuu95q0up
+31.77.231.251:7803:yuljjour:qmrnuu95q0up
