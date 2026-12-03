@@ -4,11 +4,10 @@
 # Format without:     host:port
 # Lines starting with # are ignored.
 
-# Examples:
+# Webshare residential rotating proxy
+p.webshare.io:80:yuljjourresidential-in-rotate:qmrnuu95q0up
+
+# Add more proxies below (one per line)
+# Example:
 # 192.168.1.100:8080:user:pass
 # 10.0.0.5:3128
-# proxy.example.com:8080:myuser:mypassword
-
-# Add your residential/rotating proxies here.
-# You need GOOD proxies for Vahan/Tata/Bajaj — datacenter IPs get blocked fast.
-# Recommended: 10-20+ residential proxies for decent throughput.
