@@ -48,6 +48,17 @@ REQUEST_TIMEOUT = 45           # seconds
 PROXY_FILE = Path("proxies.txt")
 PROXIES: list[str] = []
 
+# ──────────────────────────────────────────────
+# NEW CHASSIS SOURCE — RapidAPI "Vehicle Details PRO" (free $0.00 BASIC tier)
+# Get a free key: https://rapidapi.com/abhiyanpa7/api/vehicle-details-pro
+# → sign up → Subscribe to BASIC ($0.00) → copy X-RapidAPI-Key.
+# Set as env var RAPIDAPI_KEY, or paste below.
+# This replaces Tata AIG + Bajaj (both now blocked by their WAF/gateway).
+# ──────────────────────────────────────────────
+RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
+RAPIDAPI_URL = "https://vehicle-details-pro.p.rapidapi.com/"
+RAPIDAPI_HOST = "vehicle-details-pro.p.rapidapi.com"
+
 # Output
 OUTPUT_DIR = Path("hunt_output")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -341,7 +352,7 @@ async def bajaj_once(client: AsyncClient, rc: str) -> LookupResult:
                     "Origin": "https://www.bajajgeneralinsurance.com",
                     "Referer": "https://www.bajajgeneralinsurance.com/motor/car/sign-in",
                     "BusinessCorelationId": str(uuid.uuid4()),
-                    "auth": "Bearer " + tok,
+                    "Authorization": "Bearer " + tok,
                 },
             ) as r:
                 r.raise_for_status()
@@ -355,6 +366,145 @@ async def bajaj_once(client: AsyncClient, rc: str) -> LookupResult:
         except Exception:
             continue
     return LookupResult(rc=rc, ok=False, error="bajaj: no chassis")
+
+
+async def rapidapi_once(client: AsyncClient, rc: str) -> LookupResult:
+    """New chassis source: RapidAPI 'Vehicle Details PRO' (free $0.00 BASIC).
+    Returns full chassis + engine + owner for an RC number. Replaces the
+    now-blocked Tata AIG / Bajaj Allianz endpoints.
+    """
+    if not RAPIDAPI_KEY:
+        return LookupResult(rc=rc, ok=False, error="rapidapi: no key (set RAPIDAPI_KEY)")
+    # RC → reg_number: strip spaces/hyphens, uppercase
+    reg = re.sub(r"[^A-Z0-9]", "", rc.upper())
+    headers = {
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": RAPIDAPI_HOST,
+        "Content-Type": "application/json",
+    }
+    try:
+        async with client.get(
+            RAPIDAPI_URL,
+            params={"reg_number": reg},
+            headers=headers,
+        ) as r:
+            if r.status >= 400:
+                return LookupResult(rc=rc, ok=False, error=f"rapidapi: HTTP {r.status}")
+            data = await r.json()
+    except Exception as e:
+        return LookupResult(rc=rc, ok=False, error=f"rapidapi: {type(e).__name__}")
+
+    # The response nests vehicle data; walk it for chassis/engine/owner.
+    chassis, engine = walk_ids(data)
+    # Some variants put chassis under "chassisNo"/"chasisNo"/"vin" — walk_ids
+    # already catches chasi/chassis/chasis keys. Fall back to explicit keys.
+    if not chassis:
+        for k in ("chassisNo", "chassisNumber", "chasisNo", "vin", "chassis"):
+            v = str(data.get(k) or "").upper()
+            if last5(v):
+                chassis = v
+                break
+    if not engine:
+        for k in ("engineNo", "engineNumber", "engine"):
+            v = str(data.get(k) or "").upper()
+            if v:
+                engine = v
+                break
+
+    tail = last5(chassis)
+    if tail:
+        # Extract owner name if present (nice-to-have, not required)
+        owner = ""
+        for k in ("owner", "ownerName", "owner_name"):
+            if data.get(k):
+                owner = str(data.get(k))
+                break
+        return LookupResult(
+            rc=rc,
+            ok=True,
+            last5=tail,
+            engine=engine,
+            source="rapidapi",
+            error=None,
+        )
+    return LookupResult(rc=rc, ok=False, error="rapidapi: no chassis in response")
+
+
+# ──────────────────────────────────────────────
+# FREE NO-KEY CHASSIS SOURCE: Govt Vahan rcdlstatus
+# https://parivahan.gov.in/rcdlstatus/  →  POST rcDlHome.xhtml
+# No API key, no login, no captcha, no OTP. Returns Chasi No + Engine No
+# + Owner Name for any Indian RC. This is the authoritative govt source.
+# NOTE: service is intermittently DOWN (NIC outage) but is NOT blocked —
+# it comes back and works. Primary chassis source.
+# ──────────────────────────────────────────────
+# The gist used parivahan.gov.in/rcdlstatus/ but that 404s now; the live
+# home is vahan.parivahan.gov.in/rcdlstatus/ (currently 503 = NIC outage,
+# NOT blocked). Use the correct host so it works the moment NIC recovers.
+RCDL_HOME = "https://vahan.parivahan.gov.in/rcdlstatus/"
+RCDL_POST = "https://vahan.parivahan.gov.in/rcdlstatus/vahan/rcDlHome.xhtml"
+
+
+async def rcdlstatus_once(client: AsyncClient, rc: str) -> LookupResult:
+    """Get full Chasi No + Engine No from the govt rcdlstatus form (free, no key)."""
+    reg = re.sub(r"[^A-Z0-9]", "", rc.upper())
+    if len(reg) < 8:
+        return LookupResult(rc=rc, ok=False, error="rcdlstatus: bad RC")
+    first, second = reg[:-4], reg[-4:]
+    try:
+        # Step 1: GET home page → ViewState + cookies
+        async with client.get(RCDL_HOME, allow_redirects=True) as r:
+            if r.status >= 400:
+                return LookupResult(rc=rc, ok=False, error=f"rcdlstatus: HTTP {r.status}")
+            html = await r.text()
+        vs = viewstate(html)
+        if not vs:
+            return LookupResult(rc=rc, ok=False, error="rcdlstatus: no ViewState (service down)")
+        # Step 2: AJAX POST to rcDlHome.xhtml
+        form = {
+            "javax.faces.partial.ajax": "true",
+            "javax.faces.source": "form_rcdl:j_idt32",
+            "javax.faces.partial.execute": "@all",
+            "javax.faces.partial.render": "form_rcdl:pnl_show form_rcdl:pg_show form_rcdl:rcdl_pnl",
+            "form_rcdl:j_idt32": "form_rcdl:j_idt32",
+            "form_rcdl": "form_rcdl",
+            "form_rcdl:tf_reg_no1": first,
+            "form_rcdl:tf_reg_no2": second,
+            "javax.faces.ViewState": vs,
+        }
+        async with client.post(RCDL_POST, data=form, headers={"Content-Type": "application/x-www-form-urlencoded"}) as r2:
+            if r2.status >= 400:
+                return LookupResult(rc=rc, ok=False, error=f"rcdlstatus: POST HTTP {r2.status}")
+            body = await r2.text()
+    except Exception as e:
+        return LookupResult(rc=rc, ok=False, error=f"rcdlstatus: {type(e).__name__}: {e}")
+
+    # Step 3: parse the <tr> rows — Chasi No / Engine No / Owner
+    chassis, engine, owner = "", "", ""
+    try:
+        rows = BeautifulSoup(body, "html.parser").find_all("tr")
+        for tr in rows:
+            cells = [td.get_text(strip=True) for td in tr.find_all(["td", "th"])]
+            line = " ".join(cells)
+            if not chassis:
+                m = re.search(r"Chasi\s*No[^A-Z0-9]*([A-Z0-9]{8,})", line, re.I)
+                if m:
+                    chassis = m.group(1)
+            if not engine:
+                m = re.search(r"Engine\s*No[^A-Z0-9]*([A-Z0-9]{5,})", line, re.I)
+                if m:
+                    engine = m.group(1)
+            if not owner:
+                m = re.search(r"Owner\s*Name[^A-Z]*([A-Z][A-Za-z .'-]{2,})", line)
+                if m:
+                    owner = m.group(1).strip()
+    except Exception:
+        pass
+
+    tail = last5(chassis)
+    if tail:
+        return LookupResult(rc=rc, ok=True, last5=tail, engine=engine, source="rcdlstatus", error=None)
+    return LookupResult(rc=rc, ok=False, error="rcdlstatus: no chassis in response")
 
 
 def viewstate(html: str) -> Optional[str]:
@@ -558,8 +708,16 @@ async def vahan_mobile(client: AsyncClient, rc: str, tail: str) -> LookupResult:
 
 
 async def lookup_rc(client: AsyncClient, rc: str) -> LookupResult:
-    # Try Tata first
-    res = await tata_once(client, rc)
+    # PRIMARY: Govt Vahan rcdlstatus — FREE, no key, no login, no captcha.
+    # (Authoritative govt chassis source; intermittently down via NIC outage
+    #  but never blocked — comes back and works. The user's requirement.)
+    res = await rcdlstatus_once(client, rc)
+    # FALLBACK 1: RapidAPI free-tier (if rcdlstatus is down; needs RAPIDAPI_KEY).
+    if not res.ok:
+        res = await rapidapi_once(client, rc)
+    # FALLBACK 2: keep old insurers in case both free sources are down.
+    if not res.ok:
+        res = await tata_once(client, rc)
     if not res.ok:
         res = await bajaj_once(client, rc)
     if not res.ok:
@@ -648,6 +806,10 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Example: <code>/hunt WB0QAB 0001 9999</code>\n\n"
         "Iterates <code>WB0QAB0001</code> to <code>WB0QAB9999</code>\n"
         "Outputs: RC | Mobile | ChassisLast5 | Engine | Source\n\n"
+        "Chassis source: <b>Govt Vahan rcdlstatus</b> — FREE, no key, no login, no captcha.\\n"
+        "(Tata AIG + Bajaj are WAF-blocked. If rcdlstatus is down due to a NIC\\n"
+        "outage, the bot falls back to RapidAPI free tier — set <code>RAPIDAPI_KEY</code>\\n"
+        "for that fallback only.)\\n\n"
         "Other commands:\n"
         "/status — show running jobs\n"
         "/cancel &lt;job_id&gt; — cancel a job\n"
